@@ -1,5 +1,9 @@
 #%% Imports
-import gdxpds
+try:
+    import gdxpds
+    _HAVE_GDXPDS = True
+except ImportError:
+    _HAVE_GDXPDS = False
 import os
 import sys
 import argparse
@@ -127,6 +131,10 @@ def check_param(param, kwargs, inputs, sw):
 
 #%% Procedure
 if __name__ == '__main__':
+    if not _HAVE_GDXPDS:
+        print('check_inputs.py skipped: gdxpds not installed (GAMS dependency removed)')
+        raise SystemExit(0)
+
     #%% Set up logger
     log = reeds.log.makelog(
         scriptname=__file__,

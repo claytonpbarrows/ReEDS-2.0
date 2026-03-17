@@ -436,6 +436,34 @@ simulate("/path/to/inputs_case"; output_dir="outputs")
 function simulate(case_path::String;
                   output_dir::String = joinpath(case_path, "..", "outputs"),
                   kwargs...)
+    # Validate that case_path is a preprocessed inputs_case/ directory
+    if !isdir(case_path)
+        if isfile(case_path) && endswith(case_path, ".csv")
+            error("""
+simulate() expects a preprocessed inputs_case/ directory, not a CSV file.
+
+To generate an inputs_case/ directory from your cases_*.csv file, run the
+Python input_processing pipeline first:
+
+    conda activate reeds2
+    python input_processing/copy_files.py cases_small.csv
+
+Then call simulate() with the generated directory:
+
+    simulate("path/to/inputs_case"; output_dir="outputs")
+""")
+        else
+            error("simulate(): path does not exist or is not a directory: $case_path")
+        end
+    end
+    if !isfile(joinpath(case_path, "switches.csv")) &&
+       !isfile(joinpath(case_path, "scalars.csv"))
+        error("""
+simulate(): '$case_path' does not appear to be a valid inputs_case/ directory.
+Expected to find switches.csv or scalars.csv inside it.
+Run the Python input_processing pipeline to generate a valid inputs_case/ directory.
+""")
+    end
     sys  = load_system(case_path)
     tmpl = ProblemTemplate(sys)
     seq  = SimulationSequence(sys, tmpl; output_dir=output_dir, kwargs...)

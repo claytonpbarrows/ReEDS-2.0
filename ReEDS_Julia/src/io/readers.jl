@@ -21,6 +21,8 @@ end
 
 """Return the value of a scalar switch from scalars.csv (or a default)."""
 function _scalar(scalars::DataFrame, name::String, default=0)
+    isempty(scalars) && return default
+    hasproperty(scalars, :scalar_name) || return default
     idx = findfirst(==(name), scalars.scalar_name)
     isnothing(idx) && return default
     v = scalars.scalar_value[idx]

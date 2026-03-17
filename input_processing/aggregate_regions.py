@@ -22,7 +22,11 @@ import argparse
 import numpy as np
 import os
 import pandas as pd
-import gdxpds
+try:
+    import gdxpds
+    _HAVE_GDXPDS = True
+except ImportError:
+    _HAVE_GDXPDS = False
 import shutil
 import sys
 import datetime
@@ -564,9 +568,9 @@ def agg_disagg(filepath, r2aggreg_glob, r_ba_glob, runfiles_row):
                 indexnames = ['index']
             dfin = dfin.reset_index()
     elif filetype == 'gdx':
-        ### Read in the full gdx file, but only change the 'key' parameter
-        ### given in runfiles. That's wasteful, but there are currently no
-        ### active gdx files.
+        if not _HAVE_GDXPDS:
+            print(f'Skipping {filepath}: gdxpds not installed (GAMS dependency removed)')
+            return
         dfall = gdxpds.to_dataframes(os.path.join(inputs_case, filepath))
         dfin = dfall[row.key]
     else:
@@ -848,9 +852,10 @@ def agg_disagg(filepath, r2aggreg_glob, r_ba_glob, runfiles_row):
             dfwrite = dfout
         reeds.io.write_profile_to_h5(dfwrite, filepath, inputs_case)
     elif filetype == 'gdx':
-        ### Overwrite the projected parameter
+        if not _HAVE_GDXPDS:
+            print(f'Skipping write of {filepath}: gdxpds not installed (GAMS dependency removed)')
+            return
         dfall[row.key] = dfout.round(decimals)
-        ### Write the whole file
         gdxpds.to_gdx(dfall, inputs_case+filepath)
 
     if verbose > 1:
