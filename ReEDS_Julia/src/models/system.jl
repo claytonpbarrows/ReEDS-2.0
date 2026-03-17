@@ -180,6 +180,7 @@ Base.@kwdef struct ModelSwitches
     # Reliability
     Sw_PRM_CapCredit::Int           = 1
     Sw_PRM_StressIterateMax::Int    = 3
+    Sw_SkipAugurYear::Int           = 0   # 0=never skip; >0=skip Augur for years >= this
 
     # Emissions
     Sw_AnnualCap::Int               = 0   # 1=enforce CO₂ cap

@@ -12,11 +12,17 @@ using CSV, DataFrames, HDF5, JSON
 # Helper utilities
 # ─────────────────────────────────────────────────────────────────────────────
 
-"""Load a CSV from `dir/filename` into a DataFrame; return empty DF if missing."""
-function _load_csv(dir::String, filename::String; kw...)::DataFrame
+"""
+Load a CSV from `dir/filename` into a DataFrame; return empty DF if missing.
+Column names are normalised: leading `*` stripped and lowercased (GAMS CSV convention).
+Pass `normalise=false` to skip normalisation.
+"""
+function _load_csv(dir::String, filename::String; normalise::Bool=true, kw...)::DataFrame
     path = joinpath(dir, filename)
     isfile(path) || (return DataFrame())
-    return CSV.read(path, DataFrame; kw...)
+    df = CSV.read(path, DataFrame; kw...)
+    normalise && rename!(c -> lowercase(lstrip(string(c), '*')), df)
+    return df
 end
 
 """Return the value of a scalar switch from scalars.csv (or a default)."""
@@ -61,6 +67,7 @@ function load_switches(case_path::String)::ModelSwitches
         Sw_CO2_Storage          = Int(s("Sw_CO2_Storage")),
         Sw_PRM_CapCredit        = Int(s("GSw_PRM_CapCredit", 1)),
         Sw_PRM_StressIterateMax = Int(s("GSw_PRM_StressIterateMax", 3)),
+        Sw_SkipAugurYear        = Int(s("GSw_SkipAugurYear", 0)),
         Sw_AnnualCap            = Int(s("Sw_AnnualCap")),
         Sw_CarbonTax            = Int(s("Sw_CarbonTax")),
         Sw_RPS                  = Int(s("Sw_RPS", 1)),
@@ -81,7 +88,8 @@ end
 
 function load_model_years(case_path::String)::ModelYears
     df = _load_csv(case_path, "modeledyears.csv")
-    years = sort(unique(Int.(df[!, 1])))
+    # modeledyears.csv stores years as column headers (no data rows) — parse names
+    years = sort([parse(Int, string(c)) for c in names(df)])
     return ModelYears(years)
 end
 
@@ -91,8 +99,6 @@ end
 
 function load_hierarchy(case_path::String)::SpatialHierarchy
     df = _load_csv(case_path, "hierarchy.csv")
-    # Normalise column names (case-insensitive)
-    rename!(lowercase, df)
     return SpatialHierarchy(df)
 end
 
@@ -126,23 +132,30 @@ end
 """
 Read rsc_combined.csv (resource supply curves) and return a Dict.
 
-Expected columns: `i`, `r`, `sc_cat`, `bin`, `cap` (GW), `cost` (M\$/GW)
+The file is in long format: columns `i`, `r`, `sc_cat`, `rscbin`, `value`
+where `sc_cat` ∈ {cap, cost, cost_cap, cost_trans} and `rscbin` ∈ {bin1, bin2, …}.
 """
 function load_supply_curves(case_path::String)::Dict{Tuple{Symbol,Symbol},Vector{SupplyCurveBin}}
     result = Dict{Tuple{Symbol,Symbol}, Vector{SupplyCurveBin}}()
     df = _load_csv(case_path, "rsc_combined.csv")
     isempty(df) && return result
 
-    for row in eachrow(df)
+    # Parse "bin1", "bin2", ... → 1, 2, ...
+    df.bin_int = [parse(Int, replace(string(b), r"[^\d]" => "")) for b in df.rscbin]
+
+    # Pivot sc_cat → columns so each row is one (i, r, bin)
+    wide = unstack(df, [:i, :r, :bin_int], :sc_cat, :value)
+
+    for row in eachrow(wide)
         tech = Symbol(row.i)
         area = Symbol(row.r)
         bin  = SupplyCurveBin(
-            area          = area,
-            tech_group    = tech,
-            resource_class = hasproperty(row, :resource_class) ? Int(row.resource_class) : 1,
-            bin           = Int(row.bin),
-            capacity_gw   = Float64(get(row, :cap, 0.0)),
-            cost_per_gw   = Float64(get(row, :cost, 0.0)),
+            area           = area,
+            tech_group     = tech,
+            resource_class = 1,
+            bin            = row.bin_int,
+            capacity_gw    = Float64(coalesce(hasproperty(row, :cap)  ? row.cap  : missing, 0.0)),
+            cost_per_gw    = Float64(coalesce(hasproperty(row, :cost) ? row.cost : missing, 0.0)),
         )
         push!(get!(result, (tech, area), SupplyCurveBin[]), bin)
     end
@@ -302,8 +315,16 @@ function load_fuel_prices(case_path::String)::Dict{Tuple{Symbol,Int},Float64}
     prices = Dict{Tuple{Symbol,Int},Float64}()
     df = _load_csv(case_path, "fprice.csv")
     isempty(df) && return prices
+    # fprice.csv is wide: columns t, r, <fuel1>, <fuel2>, ...
+    # stack fuel columns into long format
+    fuel_cols = [c for c in names(df) if c ∉ ("t", "r")]
     for row in eachrow(df)
-        prices[(Symbol(row.f), Int(row.t))] = Float64(row.value)
+        t = Int(row.t)
+        for f in fuel_cols
+            v = row[f]
+            ismissing(v) && continue
+            prices[(Symbol(f), t)] = Float64(v)
+        end
     end
     return prices
 end
@@ -315,39 +336,43 @@ end
 function load_financial_params(case_path::String,
                                years::Vector{Int})::Dict{Int,FinancialParams}
     result = Dict{Int,FinancialParams}()
-    pvf_df = _load_csv(case_path, "pvf_capital.csv")
-    onm_df = _load_csv(case_path, "pvf_onm.csv")
-    crf_df = _load_csv(case_path, "crf.csv")
-    itc_df = _load_csv(case_path, "itc_fractions.csv")
-    ptc_df = _load_csv(case_path, "ptc_values.csv")
+    # Actual filenames differ from the generic names assumed above
+    pvf_df = _load_csv(case_path, "pvf_cap.csv")       # columns: t, pvf_capital
+    onm_df = _load_csv(case_path, "pvf_onm_int.csv")   # columns: t, pvf_onm
+    crf_df = _load_csv(case_path, "crf.csv")            # columns: t, crf  (system-wide, no i)
+    itc_df = _load_csv(case_path, "itc_fractions.csv")  # columns: i, country, t, itc_frac, ...
+    ptc_df = _load_csv(case_path, "ptc_values.csv")     # columns: i, v, t, ptc_value, ...
 
-    pvf_cap = Dict(Int(r.t) => Float64(r.value) for r in eachrow(pvf_df))
-    pvf_onm = Dict(Int(r.t) => Float64(r.value) for r in eachrow(onm_df))
+    pvf_cap = Dict(Int(r.t) => Float64(r.pvf_capital) for r in eachrow(pvf_df) if !isempty(pvf_df))
+    pvf_onm = Dict(Int(r.t) => Float64(r.pvf_onm)     for r in eachrow(onm_df) if !isempty(onm_df))
 
     for yr in years
-        crf = Dict{Symbol,Float64}()
+        # crf is system-wide per year (no tech dimension)
+        crf_val = 0.0
         for row in eachrow(crf_df)
             Int(row.t) == yr || continue
-            crf[Symbol(row.i)] = Float64(row.value)
+            crf_val = Float64(row.crf)
+            break
         end
+        crf = Dict{Symbol,Float64}(:_system => crf_val)
 
         itc = Dict{Symbol,Float64}()
         for row in eachrow(itc_df)
             Int(row.t) == yr || continue
-            itc[Symbol(row.i)] = Float64(row.value)
+            itc[Symbol(row.i)] = Float64(row.itc_frac)
         end
 
         ptc = Dict{Symbol,Float64}()
         for row in eachrow(ptc_df)
             Int(row.t) == yr || continue
-            ptc[Symbol(row.i)] = Float64(row.value)
+            ptc[Symbol(row.i)] = Float64(row.ptc_value)
         end
 
         result[yr] = FinancialParams(
-            year        = yr,
-            pvf_capital = get(pvf_cap, yr, 1.0),
-            pvf_onm     = get(pvf_onm, yr, 1.0),
-            crf         = crf,
+            year         = yr,
+            pvf_capital  = get(pvf_cap, yr, 1.0),
+            pvf_onm      = get(pvf_onm, yr, 1.0),
+            crf          = crf,
             itc_fraction = itc,
             ptc_per_gwh  = ptc,
         )
@@ -360,31 +385,34 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 """
-Load the `TemporalResolution` from the hour-mapping CSV.
+Load the `TemporalResolution` from the representative-period CSV files in `rep/`.
 
-Expected file: `h_dt_szn.csv` with columns `h`, `season`, `month`, `hour`,`weight`
+Uses:
+  - `rep/numhours.csv`  – columns `h`, `numhours` (one row per representative timeslice)
+  - `rep/h_szn.csv`     – columns `h`, `season` (maps each timeslice to its rep period)
 """
 function load_temporal_resolution(case_path::String)::TemporalResolution
-    df = _load_csv(case_path, "h_dt_szn.csv")
+    rep_dir = joinpath(case_path, "rep")
+    num_df = _load_csv(rep_dir, "numhours.csv")    # h, numhours
+    szn_df = _load_csv(rep_dir, "h_szn.csv")       # h, season
 
-    if isempty(df)
-        # Minimal fallback: 8760 uniform hours, all in one season
-        n = 8760
+    if isempty(num_df)
+        # Minimal fallback: single annual period
         return TemporalResolution(
-            fill(:annual, n),
-            repeat(1:12, inner=730)[1:n],
-            repeat(0:23, 365)[1:n],
-            fill(1.0, n),
-            fill(false, n),
+            fill(:annual, 1), [1], [0], [8760.0], [false],
         )
     end
 
-    n = nrow(df)
-    season     = [Symbol(df.season[i]) for i in 1:n]
-    month      = Int.(df.month)
-    hour_of_day = Int.(df.hour)
-    weight     = Float64.(df.weight)
-    is_stress  = hasproperty(df, :is_stress) ? Bool.(df.is_stress) : fill(false, n)
+    # Build season lookup: h → season symbol
+    szn_lk = Dict(string(r.h) => Symbol(r.season) for r in eachrow(szn_df))
+
+    n = nrow(num_df)
+    season      = [get(szn_lk, string(num_df.h[i]), :unknown) for i in 1:n]
+    weight      = Float64.(num_df.numhours)
+    # month and hour_of_day are not in these files; use placeholders
+    month       = fill(1, n)
+    hour_of_day = fill(0, n)
+    is_stress   = fill(false, n)
 
     return TemporalResolution(season, month, hour_of_day, weight, is_stress)
 end
@@ -455,6 +483,41 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 # Top-level system loader
 # ─────────────────────────────────────────────────────────────────────────────
+
+"""
+Read hydro seasonal capacity factors from `rep/cf_hyd.csv`.
+
+File columns: `i`, `szn`, `r`, `t`, `cf`
+Returns Dict{Tuple{Symbol,Symbol}, HydroSeasonalCF} keyed by `(area, szn)`,
+averaging CF across hydro technology subtypes per region-season pair.
+"""
+function load_hydro_cfs(case_path::String, year::Int,
+                         _temporal::TemporalResolution
+                         )::Dict{Tuple{Symbol,Symbol}, HydroSeasonalCF}
+    result = Dict{Tuple{Symbol,Symbol}, HydroSeasonalCF}()
+    df = _load_csv(joinpath(case_path, "rep"), "cf_hyd.csv")
+    isempty(df) && return result
+
+    # Accumulate sum and count for averaging across i types
+    cf_sum   = Dict{Tuple{Symbol,Symbol,Int}, Float64}()
+    cf_count = Dict{Tuple{Symbol,Symbol,Int}, Int}()
+
+    for row in eachrow(df)
+        t   = Int(row.t)
+        t == year || continue
+        area = Symbol(row.r)
+        szn  = Symbol(row.szn)
+        key  = (area, szn, t)
+        cf_sum[key]   = get(cf_sum,   key, 0.0) + Float64(row.cf)
+        cf_count[key] = get(cf_count, key, 0)   + 1
+    end
+
+    for ((area, szn, t), total) in cf_sum
+        cf_avg = total / cf_count[(area, szn, t)]
+        result[(area, szn)] = HydroSeasonalCF(area, szn, t, cf_avg, 0.0)
+    end
+    return result
+end
 
 """
     load_system(case_path; name="reeds_case") → ReEDSSystem

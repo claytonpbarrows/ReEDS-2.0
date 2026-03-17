@@ -91,7 +91,7 @@ function declare_variables!(model::JuMP.Model,
     hydro_ivr     = [(Symbol(get_name(t2)), :init, a)
                      for t2 in get_components(AbstractHydroGenerator, sys)
                      for a  in areas]
-    all_gen_ivr   = vcat(thermal_ivr, vre_ivr, hydro_ivr)
+    all_gen_ivr   = vcat(thermal_ivr, vre_ivr, hydro_ivr, storage_ivr)
 
     # ── Capacity variables (GW) ───────────────────────────────────────────────
 
@@ -159,7 +159,7 @@ function declare_variables!(model::JuMP.Model,
             for tc in sys.technologies
             for st in keys(sys.hierarchy.states)
         ]
-        @variable(model, GROWTH_BIN[ts = tech_states, b = 1:sw.n_bins] >= 0)
+        @variable(model, GROWTH_BIN[ts = tech_states, b = 1:sys.growth.n_bins] >= 0)
     end
 
     return (;
