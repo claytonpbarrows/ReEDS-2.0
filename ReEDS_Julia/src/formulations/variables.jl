@@ -19,25 +19,48 @@ using JuMP
 
 """
 Compute the active (i, v, r) technology-vintage-area triples for the current
-solve year `t`, including both new investment vintages and existing capacity.
+solve year `t`.
+
+Includes:
+  - (:init, area) for every tech with existing stock in that area
+  - (Symbol(t), area) for EVERY tech/area — allows new investment this year
+  - (Symbol(yr), area) for previous model years where carried-forward capacity > 0,
+    as recorded in `cap_vin_prev` (populated after each prior solve)
 """
-function active_ivr(sys::ReEDSSystem, t::Int)
+function active_ivr(sys::ReEDSSystem, t::Int,
+                    cap_vin_prev::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}())
     triples = Tuple{Symbol,Symbol,Symbol}[]
     areas   = area_names(sys)
 
     for tech in sys.technologies
-        name = Symbol(get_name(tech))
+        name     = Symbol(get_name(tech))
+        has_capex = hasproperty(tech, :cost) && tech.cost.cap_cost_per_gw > 0.0
 
         for area in areas
-            # Existing capacity (init vintage)
-            sys.initial_capacity[name, :init, area] > 0 &&
+            # Existing stock (init vintage)
+            if sys.initial_capacity[name, :init, area] > 0
                 push!(triples, (name, :init, area))
+            end
 
-            # Investment vintages up to and including t
+            # Current year's investment vintage — only for techs with capital cost data.
+            # Techs without capex are aggregate/classification entries (e.g. "geothermal")
+            # or existing-stock-only techs; making them freely investable causes unboundedness.
+            # For VRE (renewable) techs, also require non-empty supply curve bins for this
+            # area: without a finite bin capacity limit the investment variable is unbounded
+            # (PTC revenue > annualised capital).
+            if has_capex
+                is_vre = tech isa AbstractRenewableGenerator
+                has_rsc = !is_vre || !isempty(supply_curve_bins(sys, name, area))
+                has_rsc && push!(triples, (name, Symbol(t), area))
+            end
+
+            # Previous vintages with carried-forward capacity
             for yr in sys.model_years.years
-                yr > t && break
-                sys.initial_capacity[name, Symbol(yr), area] > 0 &&
-                    push!(triples, (name, Symbol(yr), area))
+                yr >= t && break
+                v = Symbol(yr)
+                if get(cap_vin_prev, (name, v, area), 0.0) > 0.0
+                    push!(triples, (name, v, area))
+                end
             end
         end
     end
@@ -67,7 +90,8 @@ is passed to every constraint-building function (no global state).
 function declare_variables!(model::JuMP.Model,
                              sys::ReEDSSystem,
                              t::Int,
-                             temporal::TemporalResolution)
+                             temporal::TemporalResolution,
+                             cap_vin_prev::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}())
 
     areas      = area_names(sys)
     hours      = 1:temporal.n_hours
@@ -76,22 +100,19 @@ function declare_variables!(model::JuMP.Model,
     corridors  = active_corridors(sys)
     sw         = switches(sys)
 
-    # Collect index sets by technology category.
-    # NOTE: use nested `for ... for ...` (not comma-separated) to produce
-    # a flat Vector instead of a Matrix.
-    thermal_ivr   = [(Symbol(get_name(t2)), :init, a)
-                     for t2 in get_components(AbstractThermalGenerator, sys)
-                     for a  in areas]
-    vre_ivr       = [(Symbol(get_name(t2)), :init, a)
-                     for t2 in get_components(AbstractRenewableGenerator, sys)
-                     for a  in areas]
-    storage_ivr   = [(Symbol(get_name(t2)), :init, a)
-                     for t2 in get_components(AbstractBatteryStorage, sys)
-                     for a  in areas]
-    hydro_ivr     = [(Symbol(get_name(t2)), :init, a)
-                     for t2 in get_components(AbstractHydroGenerator, sys)
-                     for a  in areas]
-    all_gen_ivr   = vcat(thermal_ivr, vre_ivr, hydro_ivr, storage_ivr)
+    # Full set of active (tech, vintage, area) triples including investment vintages
+    all_gen_ivr = active_ivr(sys, t, cap_vin_prev)
+
+    # Category-specific subsets (filter all_gen_ivr by tech type)
+    thermal_names = Set(Symbol(get_name(tc)) for tc in get_components(AbstractThermalGenerator, sys))
+    vre_names     = Set(Symbol(get_name(tc)) for tc in get_components(AbstractRenewableGenerator, sys))
+    storage_names = Set(Symbol(get_name(tc)) for tc in get_components(AbstractBatteryStorage, sys))
+    hydro_names   = Set(Symbol(get_name(tc)) for tc in get_components(AbstractHydroGenerator, sys))
+
+    thermal_ivr  = [(n, v, a) for (n, v, a) in all_gen_ivr if n in thermal_names]
+    vre_ivr      = [(n, v, a) for (n, v, a) in all_gen_ivr if n in vre_names]
+    storage_ivr  = [(n, v, a) for (n, v, a) in all_gen_ivr if n in storage_names]
+    hydro_ivr    = [(n, v, a) for (n, v, a) in all_gen_ivr if n in hydro_names]
 
     # ── Capacity variables (GW) ───────────────────────────────────────────────
 

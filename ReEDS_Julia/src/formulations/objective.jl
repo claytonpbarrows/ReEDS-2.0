@@ -35,12 +35,16 @@ function investment_cost_expr(vars, sys::ReEDSSystem, t::Int)::AffExpr
     fin  = financials(sys, t)
     expr = AffExpr()
 
+    # System-wide CRF (single value stored under :_system key)
+    crf_sys = get(fin.crf, :_system, 0.07)
+
     # ── Generation capacity capital ──────────────────────────────────────────
     for (name, v, area) in vars._all_ivr
-        tg     = get_tech_group(sys.tech_index[String(name)])
-        crf    = get(fin.crf, tg, 0.0)
-        itc    = get(fin.itc_fraction, tg, 0.0)
         tech   = sys.tech_index[String(name)]
+        tg     = get_tech_group(tech)
+        # Use tech-specific CRF if available, else system-wide
+        crf    = get(fin.crf, tg, crf_sys)
+        itc    = get(fin.itc_fraction, tg, 0.0)
         cc     = hasproperty(tech, :cost) ? tech.cost.cap_cost_per_gw : 0.0
         cc == 0.0 && continue
 
@@ -176,6 +180,17 @@ function operating_cost_expr(vars, sys::ReEDSSystem, t::Int,
     for area in vars._areas
         for h in vars._hours
             add_to_expression!(expr, cost_voll * w[h], vars.DROPPED[area, h])
+        end
+    end
+
+    # ── Excess generation penalty (curtailment / spilling) ────────────────────
+    # A small penalty prevents the model from treating free excess as a revenue
+    # source when net_op < 0 (e.g. high-PTC plants with zero fuel cost).
+    # Value must exceed |min(net_op)| across all techs. Use VOLL as upper bound.
+    cost_excess = cost_voll  # M\$/GWh — symmetric with VOLL to prevent arbitrage
+    for area in vars._areas
+        for h in vars._hours
+            add_to_expression!(expr, cost_excess * w[h], vars.EXCESS[area, h])
         end
     end
 

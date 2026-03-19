@@ -30,30 +30,27 @@ minus retirements (retirements modelled as endogenous in later extension).
 Mirrors GAMS: eq_cap_new_ivrt, eq_cap_init_noret, eq_cap_init_retmo
 """
 function add_capacity_tracking!(model::JuMP.Model, vars, sys::ReEDSSystem,
-                                 t::Int, t_prev::Union{Int,Nothing})
+                                 t::Int,
+                                 cap_vin_prev::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}())
     CAP = vars.CAP
     INV = vars.INV
+    t_sym = Symbol(t)
 
     for (name, v, area) in vars._all_ivr
         if v == :init
-            # Existing stock: capacity is fixed to the initial value
+            # Existing stock: fix capacity to the pre-processed initial value
             fix(CAP[(name, v, area), t],
                 initial_capacity_gw(sys, name, v, area);
                 force=true)
+        elseif v == t_sym
+            # Current year's investment vintage: capacity = new investment only
+            @constraint(model,
+                CAP[(name, v, area), t] == INV[(name, v, area), t],
+                base_name = "cap_new[$(name),$(v),$(area),$(t)]")
         else
-            yr = parse(Int, String(v))
-            if yr == t
-                # First year this vintage is active: capacity = investment
-                @constraint(model,
-                    CAP[(name, v, area), t] == INV[(name, v, area), t],
-                    base_name = "cap_new[$(name),$(v),$(area),$(t)]")
-            elseif !isnothing(t_prev)
-                # Carry forward from previous solve year
-                prev_cap = value(CAP[(name, v, area), t_prev])
-                @constraint(model,
-                    CAP[(name, v, area), t] == prev_cap + INV[(name, v, area), t],
-                    base_name = "cap_carry[$(name),$(v),$(area),$(t)]")
-            end
+            # Previous vintage: fix to the carried-forward value (no further investment)
+            prev_cap = get(cap_vin_prev, (name, v, area), 0.0)
+            fix(CAP[(name, v, area), t], prev_cap; force=true)
         end
     end
 end
@@ -158,7 +155,8 @@ Mirrors GAMS: eq_INVTRAN_AC_branch, eq_CAPTRAN_energy
 """
 function add_transmission_capacity_tracking!(model::JuMP.Model, vars,
                                               sys::ReEDSSystem, t::Int,
-                                              t_prev::Union{Int,Nothing})
+                                              t_prev::Union{Int,Nothing},
+                                              captran_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64})
     CAPTRAN = vars.CAPTRAN_ENERGY
     INVTRAN = vars.INVTRAN
     net     = sys.transmission
@@ -173,7 +171,8 @@ function add_transmission_capacity_tracking!(model::JuMP.Model, vars,
                 CAPTRAN[c, t] == corridor.existing_capacity_gw + INVTRAN[c, t],
                 base_name = "captran_init[$(c),$(t)]")
         else
-            prev_cap = value(CAPTRAN[c, t_prev])
+            # Use solved value stored from the previous year's model
+            prev_cap = get(captran_prev_gw, c, corridor.existing_capacity_gw)
             @constraint(model,
                 CAPTRAN[c, t] == prev_cap + INVTRAN[c, t],
                 base_name = "captran_carry[$(c),$(t)]")
@@ -197,9 +196,10 @@ Add all capacity-related constraints to `model` for solve year `t`.
 function add_capacity_constraints!(model::JuMP.Model, vars,
                                     sys::ReEDSSystem, t::Int,
                                     t_prev::Union{Int,Nothing},
-                                    temporal::TemporalResolution)
-    add_capacity_tracking!(model, vars, sys, t, t_prev)
+                                    cap_vin_prev::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}(),
+                                    captran_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}())
+    add_capacity_tracking!(model, vars, sys, t, cap_vin_prev)
     add_supply_curve_limits!(model, vars, sys, t)
     add_growth_constraints!(model, vars, sys, t)
-    add_transmission_capacity_tracking!(model, vars, sys, t, t_prev)
+    add_transmission_capacity_tracking!(model, vars, sys, t, t_prev, captran_prev_gw)
 end

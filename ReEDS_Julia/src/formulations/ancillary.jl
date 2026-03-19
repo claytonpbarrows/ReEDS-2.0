@@ -121,15 +121,11 @@ function add_planning_reserve_margin!(model::JuMP.Model, vars,
             add_to_expression!(cap_sum, cc, CAP[(name, v, area), t])
         end
 
-        # PRMTRADE net imports
+        # PRMTRADE net imports (PRMTRADE is dense over all area pairs)
         for other_area in vars._areas
             other_area == area && continue
-            if haskey(vars.PRMTRADE.data, (other_area, area, t))
-                add_to_expression!(cap_sum, vars.PRMTRADE[other_area, area, t])
-            end
-            if haskey(vars.PRMTRADE.data, (area, other_area, t))
-                add_to_expression!(cap_sum, -1.0, vars.PRMTRADE[area, other_area, t])
-            end
+            add_to_expression!(cap_sum, vars.PRMTRADE[other_area, area, t])
+            add_to_expression!(cap_sum, -1.0, vars.PRMTRADE[area, other_area, t])
         end
 
         @constraint(model,

@@ -51,16 +51,29 @@ mutable struct DecisionModel
     # PCM metadata
     pcm_status::Symbol
     pcm_solve_time_s::Float64
+
+    # Previous-year solved capacity values, used for carry-forward constraints.
+    # Populated by solve! and passed in from the sequence for subsequent years.
+    captran_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}
+    # Previous investment-vintage capacities: (name, Symbol(yr), area) => GW built
+    cap_vin_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}
+    # Previous storage power capacities: (name, v, area) => CAP_STOR GW
+    cap_stor_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}
 end
 
 """Construct an unbuilt DecisionModel for model year `t`."""
 function DecisionModel(sys::ReEDSSystem, tmpl::ProblemTemplate,
-                       t::Int; t_prev::Union{Int,Nothing}=nothing)
+                       t::Int; t_prev::Union{Int,Nothing}=nothing,
+                       captran_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}(),
+                       cap_vin_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}(),
+                       cap_stor_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}())
     return DecisionModel(sys, tmpl, t, t_prev,
                          nothing, nothing, nothing, nothing,
                          nothing, nothing,
                          :not_built, 0.0, Inf,
-                         :not_run, 0.0)
+                         :not_run, 0.0,
+                         captran_prev_gw, cap_vin_prev_gw,
+                         cap_stor_prev_gw)
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -88,18 +101,20 @@ function build!(dm::DecisionModel, td::YearTemporalData)
     dm.temporal  = td.temporal
     dm.year_data = td
 
-    dm.vars = declare_variables!(dm.model, dm.system, dm.year, td.temporal)
+    dm.vars = declare_variables!(dm.model, dm.system, dm.year, td.temporal,
+                                  dm.cap_vin_prev_gw)
     vars_with_cf = merge(dm.vars, (; _cf_params = _build_cf_params(td)))
 
     add_capacity_constraints!(dm.model, dm.vars, dm.system, dm.year,
-                               dm.year_prev, td.temporal)
+                               dm.year_prev,
+                               dm.cap_vin_prev_gw, dm.captran_prev_gw)
     add_dispatch_constraints!(dm.model, vars_with_cf, dm.system, dm.year,
                                td, td.temporal)
     add_transmission_constraints!(dm.model, dm.vars, dm.system, dm.year)
 
     if dm.template.include_storage
         add_storage_constraints!(dm.model, dm.vars, dm.system, dm.year,
-                                  dm.year_prev, td.temporal)
+                                  dm.year_prev, td.temporal, dm.cap_stor_prev_gw)
     end
 
     add_ancillary_constraints!(dm.model, dm.vars, dm.system, dm.year,
@@ -134,6 +149,27 @@ function solve!(dm::DecisionModel)::Symbol
     if status in (MOI.OPTIMAL, MOI.ALMOST_OPTIMAL, MOI.LOCALLY_SOLVED)
         dm.solve_status    = :optimal
         dm.objective_value = JuMP.objective_value(dm.model)
+        # Persist CAPTRAN values so the next year can carry them forward
+        dm.captran_prev_gw = Dict{Tuple{Symbol,Symbol,Symbol},Float64}(
+            c => JuMP.value(dm.vars.CAPTRAN_ENERGY[c, dm.year])
+            for c in dm.vars._corridors
+        )
+        # Persist this year's new investment vintages into cap_vin_prev_gw.
+        # Previous vintages are already in dm.cap_vin_prev_gw (passed in);
+        # add the current year's vintage capacity.
+        t_sym = Symbol(dm.year)
+        for (name, v, area) in dm.vars._all_ivr
+            v == t_sym || continue
+            val = JuMP.value(dm.vars.CAP[(name, v, area), dm.year])
+            val > 0.0 && (dm.cap_vin_prev_gw[(name, v, area)] = val)
+        end
+        # Persist storage power capacities for all vintages so the next year's
+        # add_storage_capacity_tracking! can carry them forward without
+        # accessing stale JuMP variables from this model.
+        dm.cap_stor_prev_gw = Dict{Tuple{Symbol,Symbol,Symbol},Float64}(
+            (name, v, area) => JuMP.value(dm.vars.CAP_STOR[(name, v, area), dm.year])
+            for (name, v, area) in dm.vars._storage_ivr
+        )
     elseif status == MOI.INFEASIBLE
         dm.solve_status = :infeasible
         @error "Model is INFEASIBLE for year $(dm.year)"

@@ -152,27 +152,49 @@ end
 Storage power capacity accumulation:
   CAP_STOR(i,v,r,t) = CAP_STOR(i,v,r,t_prev) + INV_STOR(i,v,r,t)
 
+`cap_stor_prev_gw` maps (name, v, area) → CAP_STOR value from the previous
+solve year (populated by solve! and passed through the sequence).
+
 Mirrors GAMS: eq_cap_new_ivrt (for storage technologies)
 """
 function add_storage_capacity_tracking!(model::JuMP.Model, vars,
                                          sys::ReEDSSystem, t::Int,
-                                         t_prev::Union{Int,Nothing})
+                                         t_prev::Union{Int,Nothing},
+                                         cap_stor_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64})
     CAP_STOR = vars.CAP_STOR
     INV_STOR = vars.INV_STOR
+
+    INV = vars.INV
+    inv_axis = Set(axes(INV, 1))
 
     for (name, v, area) in vars._storage_ivr
         if v == :init
             fix(CAP_STOR[(name, v, area), t],
                 initial_capacity_gw(sys, name, v, area); force=true)
+            # Fix INV_STOR for init vintage to zero (no new investment of existing stock)
+            (name, v, area) ∈ inv_axis && fix(INV_STOR[(name, v, area), t], 0.0; force=true)
         elseif !isnothing(t_prev)
-            prev_cap = value(CAP_STOR[(name, v, area), t_prev])
+            # Look up previous capacity from the carry-forward dict (not the old model variables)
+            prev_cap = get(cap_stor_prev_gw, (name, v, area), 0.0)
             @constraint(model,
                 CAP_STOR[(name, v, area), t] == prev_cap + INV_STOR[(name, v, area), t],
                 base_name = "stor_cap_carry[$(name),$(v),$(area),$(t)]")
+            # Link INV_STOR to INV so power capacity investment carries capital cost
+            if (name, v, area) ∈ inv_axis
+                @constraint(model,
+                    INV_STOR[(name, v, area), t] == INV[(name, v, area), t],
+                    base_name = "stor_inv_link[$(name),$(v),$(area),$(t)]")
+            end
         else
             @constraint(model,
                 CAP_STOR[(name, v, area), t] == INV_STOR[(name, v, area), t],
                 base_name = "stor_cap_init[$(name),$(v),$(area),$(t)]")
+            # Link INV_STOR to INV so power capacity investment carries capital cost
+            if (name, v, area) ∈ inv_axis
+                @constraint(model,
+                    INV_STOR[(name, v, area), t] == INV[(name, v, area), t],
+                    base_name = "stor_inv_link[$(name),$(v),$(area),$(t)]")
+            end
         end
     end
 end
@@ -185,11 +207,12 @@ end
 function add_storage_constraints!(model::JuMP.Model, vars,
                                    sys::ReEDSSystem, t::Int,
                                    t_prev::Union{Int,Nothing},
-                                   temporal::TemporalResolution)
+                                   temporal::TemporalResolution,
+                                   cap_stor_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64}=Dict{Tuple{Symbol,Symbol,Symbol},Float64}())
     sw = switches(sys)
     sw.Sw_Storage == 0 && return
 
-    add_storage_capacity_tracking!(model, vars, sys, t, t_prev)
+    add_storage_capacity_tracking!(model, vars, sys, t, t_prev, cap_stor_prev_gw)
     add_storage_level_balance!(model, vars, sys, temporal)
     add_storage_energy_limit!(model, vars, sys, t)
     add_storage_power_limits!(model, vars, sys, t)

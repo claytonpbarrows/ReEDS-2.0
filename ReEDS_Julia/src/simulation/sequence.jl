@@ -72,14 +72,18 @@ function run!(seq::SimulationSequence)::Dict{Int,Symbol}
     log_path = joinpath(seq.output_dir, "reeds_run.log")
     @info "Starting ReEDS simulation" n_years=length(years) output_dir=seq.output_dir
 
-    t_prev = nothing
+    t_prev        = nothing
+    captran_prev  = Dict{Tuple{Symbol,Symbol,Symbol},Float64}()
+    cap_vin_prev  = Dict{Tuple{Symbol,Symbol,Symbol},Float64}()
+    cap_stor_prev = Dict{Tuple{Symbol,Symbol,Symbol},Float64}()
 
     for (idx, t) in enumerate(years)
         @info "━━━ Model year $t ($(idx)/$(length(years))) ━━━"
         year_dir = joinpath(seq.output_dir, string(t))
         mkpath(year_dir)
 
-        status = _solve_year!(seq, t, t_prev, year_dir)
+        status, captran_prev, cap_vin_prev, cap_stor_prev =
+            _solve_year!(seq, t, t_prev, year_dir, captran_prev, cap_vin_prev, cap_stor_prev)
         statuses[t] = status
         t_prev = status == :optimal ? t : t_prev
 
@@ -110,13 +114,17 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 function _solve_year!(seq::SimulationSequence, t::Int,
-                       t_prev::Union{Int,Nothing}, year_dir::String)::Symbol
+                       t_prev::Union{Int,Nothing}, year_dir::String,
+                       captran_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64},
+                       cap_vin_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64},
+                       cap_stor_prev_gw::Dict{Tuple{Symbol,Symbol,Symbol},Float64})::Tuple{Symbol,Dict{Tuple{Symbol,Symbol,Symbol},Float64},Dict{Tuple{Symbol,Symbol,Symbol},Float64},Dict{Tuple{Symbol,Symbol,Symbol},Float64}}
     sys  = seq.system
     sw   = switches(sys)
     tmpl = seq.template
 
     temporal = load_temporal_resolution(sys.case_path)
     status   = :not_solved
+    last_dm  = nothing
 
     for iter in 0:(seq.max_stress_iterations - 1)
         @info "  Stress iteration $iter"
@@ -124,9 +132,13 @@ function _solve_year!(seq::SimulationSequence, t::Int,
         # Load temporal data, injecting any stress periods from prior Augur run
         td = _load_td_with_stress(sys, t, iter, temporal)
 
-        dm = DecisionModel(sys, tmpl, t; t_prev=t_prev)
+        dm = DecisionModel(sys, tmpl, t; t_prev=t_prev,
+                           captran_prev_gw=captran_prev_gw,
+                           cap_vin_prev_gw=copy(cap_vin_prev_gw),
+                           cap_stor_prev_gw=copy(cap_stor_prev_gw))
         build!(dm, td)
         status = solve!(dm)
+        last_dm = dm
         status == :optimal || break
 
         # Optional PCM dispatch phase
@@ -163,7 +175,13 @@ function _solve_year!(seq::SimulationSequence, t::Int,
         end
     end
 
-    return status
+    new_captran  = (status == :optimal && !isnothing(last_dm)) ?
+                   last_dm.captran_prev_gw : captran_prev_gw
+    new_cap_vin  = (status == :optimal && !isnothing(last_dm)) ?
+                   last_dm.cap_vin_prev_gw : cap_vin_prev_gw
+    new_cap_stor = (status == :optimal && !isnothing(last_dm)) ?
+                   last_dm.cap_stor_prev_gw : cap_stor_prev_gw
+    return status, new_captran, new_cap_vin, new_cap_stor
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -322,9 +340,13 @@ function _run_augur_julia(augur_jl::String, sys::ReEDSSystem, t::Int, iter::Int,
               --samples=$(sw.pras_samples)
               --overwrite=1`
     @info "  Running PRAS: $cmd"
-    result = run(ignorestatus(cmd))
-    result.exitcode != 0 &&
-        @warn "PRAS exited with code $(result.exitcode)"
+    try
+        result = run(ignorestatus(cmd))
+        result.exitcode != 0 &&
+            @warn "PRAS exited with code $(result.exitcode)"
+    catch e
+        @warn "Could not spawn PRAS ($(typeof(e))): $e"
+    end
 
     return _read_new_stress_periods(sys.case_path, t, iter + 1)
 end
@@ -341,9 +363,13 @@ function _run_augur_python(augur_py::String, sys::ReEDSSystem,
              --t $t
              --iteration $iter`
     @info "  Running Python Augur: $cmd"
-    result = run(ignorestatus(cmd))
-    result.exitcode != 0 &&
-        @warn "Augur.py exited with $(result.exitcode)"
+    try
+        result = run(ignorestatus(cmd))
+        result.exitcode != 0 &&
+            @warn "Augur.py exited with $(result.exitcode)"
+    catch e
+        @warn "Could not spawn Augur.py ($(typeof(e))): $e"
+    end
 
     return _read_new_stress_periods(cp, t, iter + 1)
 end
