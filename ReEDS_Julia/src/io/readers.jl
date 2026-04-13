@@ -702,6 +702,37 @@ a fully-populated `ReEDSSystem`.
 
 This is the primary public entry point for the I/O layer.
 """
+function load_emissions(case_path::String, techs::Vector{AbstractTechnology})::EmissionParams
+    """
+    Load emission rates from emitrate.csv and construct EmissionParams.
+    Stores CO2 rates by (tech_name, :init) key for compatibility with writers.
+    """
+    df = _load_csv(case_path, "emitrate.csv")
+    isempty(df) && return EmissionParams()
+
+    emit_rate = SparseParam((:tech, :vintage))
+
+    # Iterate over rows, taking the 'process' entries (main emission rates)
+    for row in eachrow(df)
+        # Skip upstream entries (we only want the main process emissions)
+        if row.etype != "process"
+            continue
+        end
+
+        tech_name = row.i
+        co2_val = get(row, :CO2, 0.0)
+
+        # Store only non-zero CO2 rates
+        if !ismissing(co2_val) && co2_val != 0.0
+            tech_sym = Symbol(tech_name)
+            # Use 'init' as the vintage key (represents all existing plants)
+            emit_rate[(tech_sym, Symbol("init"))] = Float64(co2_val)
+        end
+    end
+
+    return EmissionParams(emit_rate=emit_rate)
+end
+
 function load_system(case_path::String; name::String="reeds_case")::ReEDSSystem
     @info "Loading ReEDS system from: $case_path"
 
@@ -727,7 +758,7 @@ function load_system(case_path::String; name::String="reeds_case")::ReEDSSystem
         sc,
         fprice,
         fin,
-        EmissionParams(),
+        load_emissions(case_path, techs),
         RPSParams(),
         ReserveParams(),
         PlanningReserveParams(),

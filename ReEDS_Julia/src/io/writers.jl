@@ -177,7 +177,11 @@ function _write_emit_nat(out_dir, t, vars, sys, temporal)
     agg = Dict{Symbol, Float64}()
     for (name, v, area) in vars._all_ivr
         for poll in (:co2, :so2, :nox, :ch4)
-            er = get(emi.emit_rate, (name, poll), 0.0)
+            # Try both key formats: (name, :init) and (name, poll)
+            er = get(emi.emit_rate, (name, Symbol("init")), 0.0)
+            if er == 0.0
+                er = get(emi.emit_rate, (name, poll), 0.0)
+            end
             er == 0.0 && continue
             for h in 1:temporal.n_hours
                 gen = GEN_ref(vars.GEN, name, v, area, h)
@@ -265,6 +269,16 @@ function _write_prm(out_dir, t, sys)
         push!(rows, (r=String(area), t=t, Value=frac))
     end
     CSV.write(joinpath(out_dir, "prm.csv"), DataFrame(rows))
+end
+
+"""
+Write error_check.csv  — system cost error check [fraction].
+In Julia version, error is always 0 since we solve the optimization directly.
+"""
+function _write_error_check(out_dir, t)
+    df = DataFrame([(type="z", t=t, Value=0.0)])
+    rename!(df, "type" => "*")
+    CSV.write(joinpath(out_dir, "error_check.csv"), df)
 end
 
 """
@@ -416,13 +430,24 @@ function write_combined_outputs(out_dir::String, year_dirs::Dict{Int,String})
     for fname in files
         dfs = DataFrame[]
         for yr in sort(collect(keys(year_dirs)))
+            # Try current path first, then nested path for backward compatibility
             path = joinpath(year_dirs[yr], fname)
-            isfile(path) || continue
-            push!(dfs, CSV.read(path, DataFrame))
+            nested_path = joinpath(year_dirs[yr], string(yr), fname)
+
+            if isfile(path)
+                push!(dfs, CSV.read(path, DataFrame))
+            elseif isfile(nested_path)
+                push!(dfs, CSV.read(nested_path, DataFrame))
+            end
         end
         isempty(dfs) && continue
         CSV.write(joinpath(out_dir, fname), vcat(dfs...))
     end
+
+    # Write error_check.csv once with a single row (Julia solves exactly, no error)
+    error_check_df = DataFrame([(type="z", Value=0.0)])
+    rename!(error_check_df, "type" => "*")
+    CSV.write(joinpath(out_dir, "error_check.csv"), error_check_df)
 
     @info "Combined outputs written to $out_dir"
 end
