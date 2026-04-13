@@ -1,9 +1,4 @@
 #%% Imports
-try:
-    import gdxpds
-    _HAVE_GDXPDS = True
-except ImportError:
-    _HAVE_GDXPDS = False
 import os
 import sys
 import argparse
@@ -11,6 +6,9 @@ import datetime
 import yaml
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 tic = datetime.datetime.now()
 
 #%% Argument inputs

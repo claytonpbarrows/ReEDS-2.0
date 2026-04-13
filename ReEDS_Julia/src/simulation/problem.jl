@@ -288,15 +288,14 @@ Write investment-phase and (if run) PCM-phase outputs to CSV files.
 function write_results!(dm::DecisionModel, out_dir::String)
     dm.solve_status == :optimal || error("No optimal solution to write")
 
-    year_dir = joinpath(out_dir, string(dm.year))
-    mkpath(year_dir)
+    mkpath(out_dir)
 
     # Investment-phase outputs
-    write_year_outputs(year_dir, dm.year, dm.vars, dm.system, dm.year_data)
+    write_year_outputs(out_dir, dm.year, dm.vars, dm.system, dm.year_data)
 
     # PCM-phase outputs (LMPs, hourly dispatch)
     if dm.pcm_status == :optimal
-        pcm_dir = joinpath(year_dir, "pcm")
+        pcm_dir = joinpath(out_dir, "pcm")
         mkpath(pcm_dir)
         write_pcm_outputs(pcm_dir, dm.year, dm.pcm_vars, dm.pcm_model)
     end

@@ -22,11 +22,6 @@ import argparse
 import numpy as np
 import os
 import pandas as pd
-try:
-    import gdxpds
-    _HAVE_GDXPDS = True
-except ImportError:
-    _HAVE_GDXPDS = False
 import shutil
 import sys
 import datetime
@@ -35,6 +30,9 @@ from warnings import warn
 import h5py
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 ## Time the operation of this script
 tic = datetime.datetime.now()
 

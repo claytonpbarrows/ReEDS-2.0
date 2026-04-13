@@ -193,13 +193,13 @@ def compare_metadata(df_a: pd.DataFrame, df_b: pd.DataFrame,
             else:
                 latest = df.groupby(year_col).last().reset_index()
 
-            result = latest[[year_col]]
+            result = latest[[year_col]].copy()
             if obj_col:
-                result[f"obj_{lbl}"] = latest[obj_col]
+                result[f"obj_{lbl}"] = latest[obj_col].values
             else:
                 result[f"obj_{lbl}"] = np.nan
             if time_col:
-                result[f"solve_s_{lbl}"] = latest[time_col]
+                result[f"solve_s_{lbl}"] = latest[time_col].values
             else:
                 result[f"solve_s_{lbl}"] = np.nan
 

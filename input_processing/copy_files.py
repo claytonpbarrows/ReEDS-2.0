@@ -329,8 +329,8 @@ def get_regions_and_agglevel(
 
     # Overwrite the regions with the ba, state, or aggreg values as specififed
     for level in ['ba','aggreg']:
-        hier_sub['r'][hier_sub['resolution'] == level] = (
-            hier_sub[level][hier_sub['resolution'] == level])
+        hier_sub.loc[hier_sub['resolution'] == level, 'r'] = (
+            hier_sub.loc[hier_sub['resolution'] == level, level])
 
     # Write out mappings of r and ba to all counties
     r_county = hier_sub[['r','county']].dropna(subset='county')
@@ -606,11 +606,11 @@ def subset_to_valid_regions(
             case 'csv':
                 df_ba = pd.read_csv(
                     full_path_ba,
-                    dtype={'FIPS':str, 'fips':str, 'cnty_fips':str}, comment='#',
+                    dtype={'FIPS':str, 'fips':str, 'cnty_fips':str}, comment='#', low_memory=False,
                 )
                 df_county = pd.read_csv(
                     full_path_county,
-                    dtype={'FIPS':str, 'fips':str, 'cnty_fips':str}, comment='#',
+                    dtype={'FIPS':str, 'fips':str, 'cnty_fips':str}, comment='#', low_memory=False,
                 )
             case _:
                 raise TypeError(f'filetype for {full_path} is not .csv or .h5')
@@ -656,7 +656,7 @@ def subset_to_valid_regions(
         elif filetype_in == 'h5':
             df = read_special_h5file(full_path)
         elif filetype_in == 'csv':
-            df = pd.read_csv(full_path, dtype={'FIPS':str, 'fips':str, 'cnty_fips':str}, comment='#')
+            df = pd.read_csv(full_path, dtype={'FIPS':str, 'fips':str, 'cnty_fips':str}, comment='#', low_memory=False)
         else:
             raise ValueError(f'Unmatched filename ({filename}) or filetype ({filetype_in})')
 

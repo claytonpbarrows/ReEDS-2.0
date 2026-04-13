@@ -18,11 +18,6 @@ one similarly-formatted file in inputs_case that you can copy the settings for.
 import argparse
 import pandas as pd
 import numpy as np
-try:
-    import gdxpds
-    _HAVE_GDXPDS = True
-except ImportError:
-    _HAVE_GDXPDS = False
 import os
 import sys
 import shutil
@@ -31,6 +26,9 @@ from warnings import warn
 import datetime
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 # Time the operation of this script
 tic = datetime.datetime.now()
 
