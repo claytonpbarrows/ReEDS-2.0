@@ -17,14 +17,7 @@ import argparse
 import reeds
 from input_processing import mcs_sampler as mcs
 
-# Assert core programs are accessible
-CORE_PROGRAMS = ["gams"]
-if not all(shutil.which(program) for program in CORE_PROGRAMS):
-    msg = (
-        "Programs needed to run reeds not accessible on the environment. "
-        f"Check that all the {CORE_PROGRAMS=} are accessible on the PATH."
-    )
-    raise ImportError(msg)
+# (GAMS check removed — Julia/HiGHS is used as the solver)
 
 #%% Constants
 LINUXORMAC = True if os.name == 'posix' else False
@@ -289,7 +282,7 @@ def check_compatibility(sw):
                 f"stress_metric={stress_metric} is not supported."
             )
             raise NotImplementedError(err)
-        
+
     if sw['GSw_PRM_StressStorageCutoff'].lower() not in ['off','0','false']:
         metric, value = sw['GSw_PRM_StressStorageCutoff'].split('_')
         if metric.lower()[:3] not in ['eue', 'cap', 'abs']:
@@ -413,12 +406,12 @@ def check_compatibility(sw):
     ### Dependent model availability
     if (
         ((not int(sw['GSw_PRM_CapCredit'])) or (int(sw['pras']) == 2))
-        and (not os.path.isfile(os.path.join(reeds_path, 'Manifest.toml')))
+        and (not os.path.isfile(os.path.join(reeds_path, "ReEDS_Julia", 'Manifest.toml')))
     ):
         err = (
-            "Manifest.toml does not exist. "
+            "Manifest.toml does not exist in", reeds_path,
             "Please set up julia by following the instructions at "
-            "https://natlabrockies.github.io/ReEDS-2.0/setup.html#reeds2pras-julia-and-stress-periods-setup"
+            "https://nrel.github.io/ReEDS-2.0/setup.html#reeds2pras-julia-and-stress-periods-setup"
         )
         raise Exception(err)
 
@@ -924,7 +917,7 @@ def setupEnvironment(
                     np.ravel([i.split(',') for i in choices[i].split(';')]).tolist()
                 ]
                 matches = [re.match(choice, str(val)) for choice in i_choices]
-                if not any(matches): 
+                if not any(matches):
                     error = (
                         f'Invalid entry for "{i}" for case "{case}".\n'
                         f'Entered "{val}" but must match one of the following:\n> '
@@ -1173,10 +1166,7 @@ def createmodelthreads(envVar):
             launch_single_case_run(
                 options=ThreadInit['scen'],
                 caseSwitches=ThreadInit['caseSwitches'],
-                niter=ThreadInit['niter'],
                 reeds_path=ThreadInit['reeds_path'],
-                ccworkers=ThreadInit['ccworkers'],
-                startiter=ThreadInit['startiter'],
                 BatchName=ThreadInit['BatchName'],
                 case=ThreadInit['casename'],
                 cases_filename=ThreadInit['cases_filename'],
@@ -1227,9 +1217,6 @@ def write_batch_script(
     caseSwitches,
     cases_filename,
     hpc,
-    startiter,
-    niter,
-    ccworkers,
     BatchName,
     case,
 ):
@@ -1378,9 +1365,6 @@ def write_batch_script(
 
     solveyears = [y for y in solveyears if (y <= endyear and y >= startyear)]
 
-    yearset_augur = os.path.join('inputs_case','modeledyears.csv')
-    toLogGamsString = ' logOption=4 logFile=gamslog.txt appendLog=1 '
-
     ## Copy code folders
     for dirname in ['reeds', 'ReEDS_Augur', 'input_processing', 'reeds2pras']:
         shutil.copytree(
@@ -1424,11 +1408,10 @@ def write_batch_script(
             if os.environ.get('NREL_CLUSTER') == 'kestrel':
                 OPATH.writelines("source /nopt/nrel/apps/env.sh \n")
                 OPATH.writelines("module load anaconda3 \n")
-                OPATH.writelines("module use /nopt/nrel/apps/software/gams/modulefiles \n")
-                OPATH.writelines("module load gams \n")
+                OPATH.writelines("module load julia \n")
             else:
                 OPATH.writelines("module load conda \n")
-                OPATH.writelines("module load gams \n")
+                OPATH.writelines("module load julia \n")
 
             OPATH.writelines("conda activate reeds2 \n")
             OPATH.writelines('export R_LIBS_USER="$HOME/rlib" \n\n\n')
@@ -1474,71 +1457,23 @@ def write_batch_script(
             )
             OPATH.writelines('\n' + ('exit' if LINUXORMAC else 'goto:eof') + '\n\n')
 
-        big_comment('Compile model', OPATH)
-
+        ################################
+        #    -- CORE MODEL SOLVE --   #
+        ################################
+        big_comment('Solve model (Julia/HiGHS)', OPATH)
+        outputs_dir = os.path.join(casedir, 'outputs')
+        julia_project = os.path.join(reeds_path, 'ReEDS_Julia')
         OPATH.writelines(
-            "\ngams createmodel.gms gdxcompress=1 xs="+os.path.join("g00files",batch_case)
-            + (' license=gamslice.txt' if hpc else '')
-            + " o="+os.path.join("lstfiles","1_Inputs.lst") + options + " " + toLogGamsString + '\n')
-        OPATH.writelines(f'python {logger}\n')
-        restartfile = batch_case
-        OPATH.writelines(writeerrorcheck(os.path.join('g00files', restartfile + '.g*')))
-
-        ################################
-        #    -- CORE MODEL SETUP --    #
-        ################################
-        if caseSwitches['timetype'] == 'seq':
-            setup_sequential(
-                caseSwitches, reeds_path, hpc,
-                solveyears, casedir, batch_case, toLogGamsString, OPATH, logger,
-            )
-        elif caseSwitches['timetype'] == 'int':
-            setup_intertemporal(
-                caseSwitches, startiter, niter, ccworkers,
-                solveyears, endyear, batch_case, toLogGamsString, yearset_augur, OPATH,
-            )
-        elif caseSwitches['timetype'] == 'win':
-            setup_window(
-                caseSwitches, startiter, niter, ccworkers, reeds_path,
-                batch_case, toLogGamsString, yearset_augur, OPATH,
-            )
+            f"julia --project={julia_project} -e \\\n"
+            f"  'using ReEDS; simulate(\"{inputs_case}\"; output_dir=\"{outputs_dir}\")'\n"
+        )
+        OPATH.writelines(writescripterrorcheck('julia solve') + '\n')
+        OPATH.writelines(f'python {logger}\n\n')
 
         #################################
         #    -- OUTPUT PROCESSING --    #
         #################################
-        #create reporting files
         big_comment('Output processing', OPATH)
-        if not LINUXORMAC:
-            OPATH.writelines("setlocal enabledelayedexpansion\n")
-        ### If not using stress periods, run for iteration 0
-        if int(caseSwitches['GSw_PRM_CapCredit']):
-            OPATH.writelines(
-                f"r={os.path.join('g00files', f'{batch_case}_{max(solveyears)}i0')}\n"
-                if LINUXORMAC else
-                f'set "r={os.path.join("g00files", f"{batch_case}_{max(solveyears)}i0")}"\n'
-            )
-        ### If using stress periods, run for the last iteration (lexicographically sorted)
-        else:
-            OPATH.writelines(
-                f"for r in g00files/{batch_case}_*.g00; do true; done\n"
-                if LINUXORMAC else
-                f'for %%i in (g00files\{batch_case}_*.g00) do (set "r=%%i")\n'
-            )
-        OPATH.writelines(
-            "gams e_report.gms"
-            + f" o={os.path.join('lstfiles',f'report_{batch_case}.lst')}"
-            + (' license=gamslice.txt' if hpc else '')
-            + (' r=$r' if LINUXORMAC else ' r=!r!')
-            + ' gdxcompress=1'
-            + toLogGamsString
-            + f"--fname={batch_case}"
-            + f" --GSw_calc_powfrac={caseSwitches['GSw_calc_powfrac']} \n"
-        )
-        OPATH.writelines(writescripterrorcheck("e_report.gms"))
-        if not LINUXORMAC:
-            OPATH.writelines("endlocal\n")
-        OPATH.writelines(f'python {logger}\n')
-        OPATH.writelines(f'python e_report_dump.py {casedir} -c\n\n')
         if int(caseSwitches['diagnose']):
              OPATH.writelines(
                 "python"
@@ -1790,9 +1725,6 @@ def generate_parallel_cases_batch_scripts(envVar):
             envVar['caseSwitches'][i],
             envVar['cases_filename'],
             envVar['hpc'],
-            envVar['startiter'],
-            envVar['niter'],
-            envVar['ccworkers'],
             envVar['BatchName'],
             casename,
         )
@@ -1806,7 +1738,7 @@ def generate_parallel_cases_batch_scripts(envVar):
 
 
 def launch_single_case_run(
-    options, caseSwitches, niter, reeds_path, ccworkers, startiter,
+    options, caseSwitches, reeds_path,
     BatchName, case, cases_filename, hpc=False, debugnode=False
 ):
 
@@ -1825,9 +1757,6 @@ def launch_single_case_run(
         caseSwitches,
         cases_filename,
         hpc,
-        startiter,
-        niter,
-        ccworkers,
         BatchName,
         case,
     )

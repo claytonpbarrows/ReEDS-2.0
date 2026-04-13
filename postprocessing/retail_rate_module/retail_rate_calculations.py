@@ -6,7 +6,6 @@ import datetime
 import itertools
 import pandas as pd
 import numpy as np
-import gdxpds
 import os
 import sys
 ### Local imports
@@ -15,6 +14,9 @@ import calculate_historical_capex
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 import reeds
 from reeds import plots
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 #########################
 ### Shared properties ###
@@ -1651,6 +1653,11 @@ def main(run_dir, inputpath='inputs.csv', write=True, verbose=0):
         ptc_values['ptc_grossup_value'] *= (1 - ptc_values['ptc_tax_equity_penalty'])
         
     # Read in tax credit phaseout adjustment
+    if not _HAVE_GDXPDS:
+        raise RuntimeError(
+            "gdxpds not available. Cannot read tc_phaseout_mult .gdx files. "
+            "Please install GAMS or gdxpds to use PTC calculations."
+        )
     gdx_filename = os.path.join(
         run_dir, 'outputs', 'tc_phaseout_data', 'tc_phaseout_mult_%s.gdx' % last_year)
     tc_phaseout_mult = gdxpds.to_dataframes(gdx_filename)['tc_phaseout_mult_t']

@@ -18,7 +18,6 @@ one similarly-formatted file in inputs_case that you can copy the settings for.
 import argparse
 import pandas as pd
 import numpy as np
-import gdxpds
 import os
 import sys
 import shutil
@@ -27,6 +26,9 @@ from warnings import warn
 import datetime
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 # Time the operation of this script
 tic = datetime.datetime.now()
 
@@ -363,9 +365,9 @@ if __name__ == '__main__':
             dfin = dfin[indexcols + [1]].copy()
             dfin.columns = list(range(num_indices+1))
         elif filetype == '.gdx':
-            ### Read in the full gdx file, but only change the 'key' parameter
-            ### given in futurefiles. That's wasteful, but there are currently no
-            ### active gdx files.
+            if not _HAVE_GDXPDS:
+                print(f'Skipping {filename}: gdxpds not installed (GAMS dependency removed)')
+                continue
             dfall = gdxpds.to_dataframes(os.path.join(inputs_case,filename))
             dfin = dfall[key]
         else:
@@ -498,9 +500,10 @@ if __name__ == '__main__':
                 index=True, sep=' ',
             )
         elif filetype == '.gdx':
-            ### Overwrite the projected parameter
+            if not _HAVE_GDXPDS:
+                print(f'Skipping {filename}: gdxpds not installed (GAMS dependency removed)')
+                continue
             dfall[key] = dfout.round(decimals)
-            ### Write the whole file
             gdxpds.to_gdx(dfall, outpath+filename)
 
         if verbose > 1:

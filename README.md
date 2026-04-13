@@ -1,7 +1,7 @@
 ## ReEDS 2.0
 **Regional Energy Deployment System (ReEDS) Model**
 
- 
+
 [![CI](https://github.nrel.gov/ReEDS/ReEDS-2.0/actions/workflows/python-app.yaml/badge.svg)](https://github.nrel.gov/ReEDS/ReEDS-2.0/actions/workflows/python-app.yaml)
 [![Documentation](https://img.shields.io/badge/Documentation-view%20online-0a7f5e?logo=readthedocs&logoColor=white&labelColor=555)](https://natlabrockies.github.io/ReEDS-2.0)
 ![Static Badge](https://img.shields.io/badge/python-3.11-blue)
@@ -37,28 +37,68 @@ Example model results are available in the [Scenario Viewer](https://scenariovie
 
 ## Quick-start guide
 
-The ReEDS model is written in [Python](https://www.python.org/), [GAMS](https://www.gams.com/), and [Julia](https://julialang.org/).
-Python and Julia are free, open-source languages;
-GAMS requires a software license from the vendor.
-A step-by-step guide for getting started with ReEDS is available [here](https://pages.github.nrel.gov/ReEDS/ReEDS-2.0/setup.html), and a quick-start guide for advanced users is outlined below.
+ReEDS is written in [Python](https://www.python.org/) and [Julia](https://julialang.org/), both free and open-source.
+No GAMS license is required.
 
-1. Install Python using the Anaconda Distribution: <https://www.anaconda.com/download/success>
-2. Set up GAMS:
-    1. Install GAMS: <https://www.gams.com/download/>
-    2. Obtain a combined GAMS/CPLEX license: <https://www.gams.com/sales/licensing/>
-        1. Small ReEDS systems have been solved using the open-source [COIN-OR](https://www.coin-or.org/) solver as described [here](https://www.nrel.gov/docs/fy21osti/77907.pdf), but this capability is not actively maintained.
-        2. Other commercial solvers have also been succussfully applied to ReEDS, but setup details and some solver tuning are specific to the CPLEX solver.
-3. Install Julia: <https://julialang.org/downloads/>
-4. Open a command-line interface and set up your environments:
-    1. Clone the ReEDS repository: `git clone git@github.com:NatLabRockies/ReEDS-2.0.git` or `git clone https://github.com/NatLabRockies/ReEDS-2.0.git`
-    2. Navigate to the cloned repository
-    3. Create the `reeds2` [conda environment](https://docs.conda.io/projects/conda/en/stable/user-guide/tasks/manage-environments.html): `conda env create -f environment.yml`
-        1. Linux and Mac users can use the environment.yml directly. Windows users need to comment out the `- julia=1.8` line from the environment.yml file before creating the enviroment and use the version of Julia installed above.
-    4. Activate the `reeds2` environment: `conda activate reeds2`
-    5. Instantiate the Julia environment: `julia --project=. instantiate.jl`
-5. Run ReEDS on a test case from the root of the cloned repository:
-    1. For interactive setup: `python runbatch.py`
-    2. For one-line operation: `python runbatch.py -b v20250314_main -c test`. In this example, "v20250314_main" is the prefix for a batch of cases, and "test" is the suffix of a cases_{}.csv file located in the root of the repository (in this case, cases_test.csv).
+### 1. Install prerequisites
+
+- **Anaconda** (Python): <https://www.anaconda.com/download/success>
+- **Julia**: <https://julialang.org/downloads/>
+
+### 2. Clone the repository
+
+```bash
+git clone https://github.com/NatLabRockies/ReEDS-2.0.git
+cd ReEDS-2.0
+```
+
+### 3. Set up the Python environment
+
+```bash
+conda env create -f environment.yml
+conda activate reeds2
+```
+
+### 4. Set up the Julia environment
+
+```bash
+julia --project=ReEDS_Julia -e 'using Pkg; Pkg.instantiate()'
+```
+
+This downloads [HiGHS](https://highs.dev/) (the open-source LP/MIP solver) and all other Julia dependencies automatically. No solver license is needed.
+
+### 5. Run a test case
+
+Cases are configured via `cases_*.csv` files in the repository root. The `cases_small.csv` file contains a minimal North Dakota test case suitable for verifying your installation.
+
+**Step 1** — preprocess inputs (Python):
+
+```bash
+conda activate reeds2
+python runbatch.py --cases_suffix small --BatchName v$(date +%Y%m%d)
+```
+
+The `--cases_suffix` argument selects `cases_<suffix>.csv` (e.g., `small` → `cases_small.csv`).
+`--BatchName` sets the prefix for the run directory created under `runs/`.
+This creates `runs/<BatchName>_<casename>/inputs_case/` with all preprocessed input files.
+
+**Step 2** — run the optimization (Julia):
+
+```bash
+julia --project=ReEDS_Julia -e '
+    using ReEDS
+    simulate("runs/<casename>/inputs_case"; output_dir="runs/<casename>/outputs")
+'
+```
+
+Or from Julia interactively:
+
+```julia
+using ReEDS
+simulate("runs/<casename>/inputs_case"; output_dir="runs/<casename>/outputs")
+```
+
+Replace `<casename>` with the case name defined in your `cases_*.csv` file (e.g., `v20260101_ND_test`).
 
 
 

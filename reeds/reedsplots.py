@@ -3013,7 +3013,7 @@ def map_capacity_markers(
     ### Legend
     handles = [
         mpl.lines.Line2D(
-            [], [], marker=techmarkers[i], markerfacecolor=tech_style[i],
+            [], [], marker=techmarkers.get(i,'o'), markerfacecolor=tech_style[i],
             markeredgewidth=0, lw=0, label=i)
         for i in tech_style.index if i in techs
     ][::-1]

@@ -5,12 +5,14 @@ import sys
 import subprocess
 import datetime
 import pandas as pd
-import gdxpds
 
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
 import ReEDS_Augur.prep_data as prep_data
 import ReEDS_Augur.capacity_credit as capacity_credit
 import ReEDS_Augur.stress_periods as stress_periods
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 
 #%% Functions

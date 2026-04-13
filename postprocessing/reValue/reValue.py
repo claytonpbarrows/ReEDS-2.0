@@ -1,4 +1,3 @@
-import gdxpds
 import pandas as pd
 import numpy as np
 import h5py
@@ -8,6 +7,9 @@ import datetime
 import shutil
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 #User inputs
 output_prices = True
@@ -79,6 +81,11 @@ def get_prices():
         #The file we want is for the highest year that is lower than r['year']
         #TODO: Perhaps we should use the file that has the same year as r['year'],
         #depending on if it represents the system of that year better.
+        if not _HAVE_GDXPDS:
+            sys.exit(
+                "ERROR: gdxpds not available. Cannot read ReEDS Augur .gdx files. "
+                "Please install GAMS or gdxpds to use res_marg_style='max_net_load_2012'."
+            )
         aug_files = os.listdir(f'{reeds_run_path}/ReEDS_Augur/augur_data')
         aug_file_yrs = [f for f in aug_files if 'ReEDS_Augur_' in f]
         yrs = [int(f.replace('ReEDS_Augur_','').replace('.gdx','')) for f in aug_file_yrs]

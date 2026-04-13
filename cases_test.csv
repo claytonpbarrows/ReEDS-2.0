@@ -1,5 +1,5 @@
 ,Default Value,Pacific,USA_defaults,Mid_Case,USA_decarb,Pacific_CC,Pacific_weks,Pacific_full_year,Interday_storage,Pacific_2020,Pacific_rep7,NW_county,Pacific_mixed,p6_County_CC,OR_water,MonteCarlo,Everything,Simple,Pacific_DR,Pacific_MGA,Pacific_LoadSite95,MARICTNYNJPAOH_Offshore,R2P
-ignore,1,0,,,,,,,,,,,,,,,,,,,,,
+ignore,0,0,,,,,,,,,,,,,,,,,,,,,
 endyear,2032,,2050,2050,2050,,,,,,,,,2026,2035,2030,2060,2035,,,,,
 GSw_Region,cendiv/Pacific,,country/USA,country/USA,country/USA,,,,,,,ba/p1.p2.p5,Pacific_county_ba,ba/p6,st/OR,st/NE.NY.PA,st/ID.WY.NE.IA.IL,st/KS,,,,st/MA.RI.CT.NY.NJ.PA.OH,
 GSw_HourlyClusterRegionLevel,,,,,,,,,,,,,,,,,,,,,,,

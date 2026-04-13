@@ -2,8 +2,12 @@
 import os
 import numpy as np
 import pandas as pd
-import gdxpds
+import sys
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from reeds.gdxutils import import_gdxpds_with_fallback
 import reeds
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 
 #%% Functions

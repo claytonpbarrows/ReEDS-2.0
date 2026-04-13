@@ -8,12 +8,14 @@ import matplotlib.pyplot as plt
 from matplotlib import patheffects as pe
 from glob import glob
 import traceback
-import gdxpds
 import cmocean
 ### Local imports
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from reeds.gdxutils import import_gdxpds_with_fallback
 import reeds
 from reeds import plots
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 plots.plotparams()
 

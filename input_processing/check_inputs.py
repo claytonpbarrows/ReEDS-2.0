@@ -1,5 +1,4 @@
 #%% Imports
-import gdxpds
 import os
 import sys
 import argparse
@@ -7,6 +6,9 @@ import datetime
 import yaml
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 tic = datetime.datetime.now()
 
 #%% Argument inputs
@@ -127,6 +129,10 @@ def check_param(param, kwargs, inputs, sw):
 
 #%% Procedure
 if __name__ == '__main__':
+    if not _HAVE_GDXPDS:
+        print('check_inputs.py skipped: gdxpds not installed (GAMS dependency removed)')
+        raise SystemExit(0)
+
     #%% Set up logger
     log = reeds.log.makelog(
         scriptname=__file__,

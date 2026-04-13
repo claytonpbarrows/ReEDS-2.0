@@ -10,9 +10,11 @@ import sys
 
 # Third-party packages
 import pandas as pd
-import gdxpds
 
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 
 #%% Generic functions
@@ -271,6 +273,11 @@ if __name__ == '__main__' and not hasattr(sys, 'ps1'):
     # %%### Write results for each gdx file
     ### outputs gdx
     print("Loading outputs gdx")
+    if not _HAVE_GDXPDS:
+        raise RuntimeError(
+            "gdxpds not available. Cannot read output .gdx files. "
+            "Please install GAMS or gdxpds to use e_report_dump.py."
+        )
     dict_out = gdxpds.to_dataframes(
         os.path.join(outputs_path, f"rep_{os.path.basename(case)}.gdx")
     )

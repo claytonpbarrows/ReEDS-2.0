@@ -599,13 +599,9 @@ def get_switches(case=None, **kwargs):
     ### Add derivative switches
     sw['resource_adequacy_years_list'] = [int(y) for y in sw['resource_adequacy_years'].split('_')]
     sw['num_resource_adequacy_years'] = len(sw['resource_adequacy_years_list'])
-    ### Get number of threads to use in PRAS
-    opt_file = 'cplex.opt' if int(sw.GSw_gopt) == 1 else f'cplex.op{sw.GSw_gopt}'
-    try:
-        threads = get_param_value(os.path.join(case, opt_file), "threads", dtype=int)
-    except (FileNotFoundError, TypeError):
-        threads = get_param_value(os.path.join(reeds_path, opt_file), "threads", dtype=int)
-    sw['threads'] = threads
+    ### Get number of threads to use in PRAS (HiGHS uses all available by default; cap at 4)
+    import multiprocessing
+    sw['threads'] = min(4, multiprocessing.cpu_count())
     ### Determine whether run is on HPC
     sw['hpc'] = True if int(os.environ.get('REEDS_USE_SLURM', 0)) else False
     ### Add the run location
@@ -1186,8 +1182,13 @@ def get_sitemap(offshore=False, geo=True):
         + (['ba', 'always_radial'] if offshore else [])
     ]
     if geo:
+        import shapely
+        import os as _os
+        _os.environ['PROJ_NETWORK'] = 'OFF'
         crs = 'EPSG:5070' if offshore else 'ESRI:102008'
-        sitemap = reeds.plots.df2gdf(sitemap, crs=crs)
+        sitemap['geometry'] = sitemap.apply(
+            lambda row: shapely.geometry.Point(row['longitude'], row['latitude']), axis=1)
+        sitemap = gpd.GeoDataFrame(sitemap, crs='EPSG:4326').to_crs(crs)
     return sitemap
 
 

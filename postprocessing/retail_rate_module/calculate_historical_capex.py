@@ -2,7 +2,6 @@
 #### from a given ReEDS run to calculate capital expenditures of
 #### plants that were built through the start year of the run.
 
-import gdxpds
 import pandas as pd
 import numpy as np
 import sys
@@ -11,6 +10,9 @@ import os
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 import reeds
+from reeds.gdxutils import import_gdxpds_with_fallback
+
+gdxpds, _HAVE_GDXPDS = import_gdxpds_with_fallback()
 
 def get_historical_units(inputs_case):
     # Read generator database and map units to the model regions for this run
@@ -55,6 +57,11 @@ def get_historical_units(inputs_case):
 def get_earliest_cap_costs(inputs_case):
     # Read national capital costs and get
     # the earliest values for each tech
+    if not _HAVE_GDXPDS:
+        raise RuntimeError(
+            "gdxpds not available. Cannot read inputs.gdx file. "
+            "Please install GAMS or gdxpds to use this functionality."
+        )
     cost_cap = gdxpds.to_dataframe(
         os.path.join(inputs_case, 'inputs.gdx'),
         'cost_cap',
